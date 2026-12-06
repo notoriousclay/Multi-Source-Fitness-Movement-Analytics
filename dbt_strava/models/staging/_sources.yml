@@ -53,3 +53,18 @@ sources:
             tests:
               - not_null
               - unique
+
+      - name: pipeline_run_logs
+        description: "Automated execution audit log for all scheduled and event-driven data pipelines"
+        loaded_at_field: started_at
+        columns:
+          - name: run_id
+            tests:
+              - not_null
+              - unique
+          - name: pipeline_name
+            tests:
+              - not_null
+          - name: status
+            tests:
+              - not_null

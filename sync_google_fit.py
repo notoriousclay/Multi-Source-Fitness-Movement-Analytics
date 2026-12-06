@@ -1,11 +1,12 @@
 import os
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import requests
 from dotenv import load_dotenv
 from google.cloud import bigquery
 from google.oauth2 import service_account
+from pipeline_logger import log_pipeline_run
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8')
@@ -158,9 +159,43 @@ def upsert_daily_steps(records):
 
 
 def run_fit_sync(days=7):
-    """Main execution function."""
-    records = fetch_google_fit_steps(days=days)
-    upsert_daily_steps(records)
+    """Main execution function with BigQuery run logging."""
+    started_at = datetime.now(timezone.utc)
+    records = []
+    try:
+        records = fetch_google_fit_steps(days=days)
+        upsert_daily_steps(records)
+        latest = records[-1] if records else {}
+        log_pipeline_run(
+            pipeline_name="google_fit_steps_sync",
+            source_name="Google Fit API",
+            layer="Ingestion",
+            status="SUCCESS",
+            started_at=started_at,
+            records_fetched=len(records),
+            records_loaded=len(records),
+            metadata={
+                "lookback_days": days,
+                "latest_date": latest.get("Date"),
+                "latest_steps": latest.get("Total_Steps"),
+            },
+            bq_client=bq_client,
+            project_id=PROJECT_ID,
+        )
+    except Exception as e:
+        log_pipeline_run(
+            pipeline_name="google_fit_steps_sync",
+            source_name="Google Fit API",
+            layer="Ingestion",
+            status="FAILED",
+            started_at=started_at,
+            records_fetched=len(records),
+            records_loaded=0,
+            error_message=str(e),
+            bq_client=bq_client,
+            project_id=PROJECT_ID,
+        )
+        raise
 
 
 if __name__ == "__main__":

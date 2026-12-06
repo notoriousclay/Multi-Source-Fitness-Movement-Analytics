@@ -39,3 +39,20 @@ models:
       - name: total_steps
         tests:
           - not_null
+
+  - name: stg_pipeline__run_logs
+    description: "Cleaned execution logs across all ingestion, transformation, and AI pipelines"
+    columns:
+      - name: run_id
+        tests:
+          - unique
+          - not_null
+      - name: pipeline_name
+        tests:
+          - not_null
+      - name: status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['SUCCESS', 'FAILED', 'PARTIAL', 'SKIPPED']

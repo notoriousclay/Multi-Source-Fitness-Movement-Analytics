@@ -3,7 +3,7 @@ import io
 import json
 import uuid
 import asyncio
-from datetime import datetime
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 
 import functions_framework
@@ -11,6 +11,7 @@ from google import genai
 from google.genai import types
 from google.cloud import bigquery
 from google.oauth2 import service_account
+from pipeline_logger import log_pipeline_run
 
 from telegram import Update
 from telegram.ext import ApplicationBuilder
@@ -307,13 +308,51 @@ def telegram_webhook(request):
     if request.method != "POST":
         return ("Method Not Allowed", 405)
 
+    started_at = datetime.now(timezone.utc)
+    update_json = None
     try:
         update_json = request.get_json(silent=True)
         if not update_json:
             return ("No payload", 400)
 
         asyncio.run(process_telegram_update(update_json))
+
+        msg = update_json.get("message") or {}
+        event_type = "text"
+        loaded_count = 1
+        if msg.get("photo"):
+            event_type = "treadmill_ocr"
+        elif msg.get("voice"):
+            event_type = "voice_note"
+        elif isinstance(msg.get("text"), str) and msg["text"].startswith("/"):
+            event_type = f"command_{msg['text'].split()[0].lower()}"
+            loaded_count = 0
+
+        log_pipeline_run(
+            pipeline_name="telegram_webhook",
+            source_name="Telegram Bot Webhook",
+            layer="AI Coach",
+            trigger_type="webhook",
+            status="SUCCESS",
+            started_at=started_at,
+            records_fetched=1,
+            records_loaded=loaded_count,
+            metadata={"event_type": event_type, "update_id": update_json.get("update_id")},
+            project_id=PROJECT_ID,
+        )
         return ("OK", 200)
     except Exception as e:
         print(f"❌ Error processing Telegram webhook: {e}")
+        log_pipeline_run(
+            pipeline_name="telegram_webhook",
+            source_name="Telegram Bot Webhook",
+            layer="AI Coach",
+            trigger_type="webhook",
+            status="FAILED",
+            started_at=started_at,
+            records_fetched=1 if update_json else 0,
+            records_loaded=0,
+            error_message=str(e),
+            project_id=PROJECT_ID,
+        )
         return ("Internal Server Error", 500)

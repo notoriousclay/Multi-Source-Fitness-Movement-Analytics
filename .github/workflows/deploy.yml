@@ -6,6 +6,10 @@ on:
       - main
   workflow_dispatch:
 
+env:
+  GCP_REGION: ${{ secrets.GCP_REGION != '' && secrets.GCP_REGION || 'asia-southeast1' }}
+  GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID != '' && secrets.GCP_PROJECT_ID || 'strava-sync-505308' }}
+
 jobs:
   deploy:
     name: Deploy to Cloud Functions
@@ -32,11 +36,12 @@ jobs:
           gcloud functions deploy strava-fitness-sync \
             --gen2 \
             --runtime=python311 \
-            --region=${{ secrets.GCP_REGION || 'asia-southeast1' }} \
+            --region=${{ env.GCP_REGION }} \
             --source=. \
             --entry-point=main \
             --trigger-http \
             --no-allow-unauthenticated \
             --timeout=300s \
             --memory=512Mi \
-            --set-env-vars="GCP_PROJECT_ID=${{ secrets.GCP_PROJECT_ID || 'strava-sync-505308' }},STRAVA_CLIENT_ID=${{ secrets.STRAVA_CLIENT_ID }},STRAVA_CLIENT_SECRET=${{ secrets.STRAVA_CLIENT_SECRET }},STRAVA_REFRESH_TOKEN=${{ secrets.STRAVA_REFRESH_TOKEN }},GOOGLE_FIT_CLIENT_ID=${{ secrets.GOOGLE_FIT_CLIENT_ID }},GOOGLE_FIT_CLIENT_SECRET=${{ secrets.GOOGLE_FIT_CLIENT_SECRET }},GOOGLE_FIT_REFRESH_TOKEN=${{ secrets.GOOGLE_FIT_REFRESH_TOKEN }}"
+            --project=${{ env.GCP_PROJECT_ID }} \
+            --set-env-vars="GCP_PROJECT_ID=${{ env.GCP_PROJECT_ID }},STRAVA_CLIENT_ID=${{ secrets.STRAVA_CLIENT_ID }},STRAVA_CLIENT_SECRET=${{ secrets.STRAVA_CLIENT_SECRET }},STRAVA_REFRESH_TOKEN=${{ secrets.STRAVA_REFRESH_TOKEN }},GOOGLE_FIT_CLIENT_ID=${{ secrets.GOOGLE_FIT_CLIENT_ID }},GOOGLE_FIT_CLIENT_SECRET=${{ secrets.GOOGLE_FIT_CLIENT_SECRET }},GOOGLE_FIT_REFRESH_TOKEN=${{ secrets.GOOGLE_FIT_REFRESH_TOKEN }},TELEGRAM_BOT_TOKEN=${{ secrets.TELEGRAM_BOT_TOKEN }},TELEGRAM_CHAT_ID=${{ secrets.TELEGRAM_CHAT_ID }},GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}"

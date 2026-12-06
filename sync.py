@@ -3,10 +3,11 @@ import os
 import sys
 import time
 import requests
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from dotenv import load_dotenv
 from google.cloud import bigquery
 from google.oauth2 import service_account
+from pipeline_logger import log_pipeline_run, record_bq_scheduled_query_snapshots
 
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8')
@@ -200,7 +201,7 @@ def get_existing_strava_ids():
 def upload_to_bigquery(activities_to_upload, access_token=None):
     if not activities_to_upload:
         print("⏭️ No new activities to upload.")
-        return
+        return 0, 0
 
     # In-memory deduplication to ensure unique Strava IDs per batch
     seen_ids = set()
@@ -355,13 +356,17 @@ def upload_to_bigquery(activities_to_upload, access_token=None):
             splits = parse_activity_splits(activity.get("id"), date_str, detailed_activity.get("splits_metric"))
             split_rows_to_insert.extend(splits)
 
+    loaded_activities = 0
+    loaded_splits = 0
+
     # Pass row_ids to enforce BigQuery streaming buffer deduplication by unique Strava ID
     row_ids = [str(r["Strava_ID"]) for r in rows_to_insert]
     errors = bq_client.insert_rows_json(TABLE_ID, rows_to_insert, row_ids=row_ids)
     if errors:
         print(f"❌ Errors: {errors}")
     else:
-        print(f"✅ Successfully loaded {len(rows_to_insert)} activities!")
+        loaded_activities = len(rows_to_insert)
+        print(f"✅ Successfully loaded {loaded_activities} activities!")
 
     if split_rows_to_insert:
         split_row_ids = [f"{r['Strava_ID']}_{r['Split_Num']}" for r in split_rows_to_insert]
@@ -369,39 +374,82 @@ def upload_to_bigquery(activities_to_upload, access_token=None):
         if split_errors:
             print(f"❌ Splits Errors: {split_errors}")
         else:
-            print(f"✅ Successfully loaded {len(split_rows_to_insert)} splits into `{SPLITS_TABLE_ID}`!")
+            loaded_splits = len(split_rows_to_insert)
+            print(f"✅ Successfully loaded {loaded_splits} splits into `{SPLITS_TABLE_ID}`!")
+
+    return loaded_activities, loaded_splits
 
 # --- 4. EXECUTION ---
 def run_sync():
-    """Executes the Strava sync to BigQuery."""
-    token = get_strava_access_token()
-    print("🔄 Fetching Strava activities for the last 7 days...")
-    recent_activities = get_activities(token, days=7)
-    print(f"📊 Fetched {len(recent_activities)} total activities from Strava for the last 7 days.")
-    
-    existing_ids = get_existing_strava_ids()
-    new_activities = [act for act in recent_activities if act.get("id") not in existing_ids]
-    print(f"🆕 Found {len(new_activities)} new activities to sync into BigQuery.")
-    
-    upload_to_bigquery(new_activities, access_token=token)
+    """Executes the Strava sync to BigQuery and logs telemetry to pipeline_run_logs."""
+    started_at = datetime.now(timezone.utc)
+    recent_count = 0
+    loaded_activities = 0
+    loaded_splits = 0
 
-    # Trigger Phase 6 AI Coach Debrief for the newly synced running workout(s)
-    if new_activities:
-        run_activities = [act for act in new_activities if act.get("type") == "Run"]
-        if run_activities:
-            latest_run_id = run_activities[0].get("id")
-            print(f"🤖 Triggering AI Coach debrief for latest run Strava ID: {latest_run_id}...")
-            try:
-                from ai_coach import run_post_activity_debrief
-                run_post_activity_debrief(strava_id=latest_run_id)
-            except Exception as coach_err:
-                print(f"⚠️ Failed to dispatch AI Coach debrief: {coach_err}")
+    try:
+        token = get_strava_access_token()
+        print("🔄 Fetching Strava activities for the last 7 days...")
+        recent_activities = get_activities(token, days=7)
+        recent_count = len(recent_activities)
+        print(f"📊 Fetched {recent_count} total activities from Strava for the last 7 days.")
+        
+        existing_ids = get_existing_strava_ids()
+        new_activities = [act for act in recent_activities if act.get("id") not in existing_ids]
+        print(f"🆕 Found {len(new_activities)} new activities to sync into BigQuery.")
+        
+        loaded_activities, loaded_splits = upload_to_bigquery(new_activities, access_token=token)
 
-    return {
-        "status": "success",
-        "fetched": len(recent_activities),
-        "synced": len(new_activities)
-    }
+        log_pipeline_run(
+            pipeline_name="strava_activities_sync",
+            source_name="Strava API v3",
+            layer="Ingestion",
+            status="SUCCESS",
+            started_at=started_at,
+            records_fetched=recent_count,
+            records_loaded=loaded_activities,
+            metadata={
+                "new_activities_found": len(new_activities),
+                "splits_loaded": loaded_splits,
+                "lookback_days": 7,
+            },
+            bq_client=bq_client,
+            project_id=PROJECT_ID,
+        )
+        record_bq_scheduled_query_snapshots(bq_client=bq_client, project_id=PROJECT_ID)
+
+        # Trigger Phase 6 AI Coach Debrief for the newly synced running workout(s)
+        if new_activities:
+            run_activities = [act for act in new_activities if act.get("type") == "Run"]
+            if run_activities:
+                latest_run_id = run_activities[0].get("id")
+                print(f"🤖 Triggering AI Coach debrief for latest run Strava ID: {latest_run_id}...")
+                try:
+                    from ai_coach import run_post_activity_debrief
+                    run_post_activity_debrief(strava_id=latest_run_id)
+                except Exception as coach_err:
+                    print(f"⚠️ Failed to dispatch AI Coach debrief: {coach_err}")
+
+        return {
+            "status": "success",
+            "fetched": recent_count,
+            "synced": loaded_activities,
+            "splits_synced": loaded_splits,
+        }
+    except Exception as e:
+        log_pipeline_run(
+            pipeline_name="strava_activities_sync",
+            source_name="Strava API v3",
+            layer="Ingestion",
+            status="FAILED",
+            started_at=started_at,
+            records_fetched=recent_count,
+            records_loaded=loaded_activities,
+            error_message=str(e),
+            bq_client=bq_client,
+            project_id=PROJECT_ID,
+        )
+        raise
 
 def sync_strava(request=None):
     """

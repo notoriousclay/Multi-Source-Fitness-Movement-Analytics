@@ -5,6 +5,8 @@ on:
     branches: [ main ]
     paths:
       - 'dbt_strava/**'
+      - 'log_dbt_run.py'
+      - 'pipeline_logger.py'
   pull_request:
     branches: [ main ]
     paths:
@@ -32,10 +34,10 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install dbt
+      - name: Install dbt & Logger Dependencies
         run: |
           pip install --upgrade pip
-          pip install dbt-bigquery
+          pip install dbt-bigquery google-cloud-bigquery google-auth
 
       - name: Authenticate to Google Cloud
         id: auth
@@ -49,9 +51,17 @@ jobs:
           dbt deps --profiles-dir .
 
       - name: Run dbt Build (Transformations & Assertions)
+        id: dbt_build
         env:
           GCP_PROJECT_ID: ${{ env.GCP_PROJECT_ID }}
           DBT_KEYFILE: ${{ steps.auth.outputs.credentials_file_path }}
         run: |
           cd dbt_strava
           dbt build --profiles-dir . --target dev
+
+      - name: Log dbt Run Telemetry to BigQuery
+        if: always()
+        env:
+          GCP_PROJECT_ID: ${{ env.GCP_PROJECT_ID }}
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ steps.auth.outputs.credentials_file_path }}
+        run: python log_dbt_run.py "${{ steps.dbt_build.outcome }}"

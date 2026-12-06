@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - 'telegram_webhook.py'
+      - 'pipeline_logger.py'
       - 'requirements.txt'
       - '.github/workflows/deploy_telegram_webhook.yml'
   workflow_dispatch:
@@ -42,6 +43,7 @@ jobs:
         run: |
           mkdir -p /tmp/webhook_src
           cp telegram_webhook.py /tmp/webhook_src/main.py
+          cp pipeline_logger.py /tmp/webhook_src/
           cp requirements.txt /tmp/webhook_src/
 
       - name: Deploy Cloud Function (Telegram Webhook)
