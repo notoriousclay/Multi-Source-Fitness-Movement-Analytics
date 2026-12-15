@@ -39,29 +39,32 @@ def get_gemini_client():
 
 def generate_text_fallback(prompt: str) -> str:
     """Fallback text generator via BigQuery ML remote model if Gemini API credit is exhausted."""
-    client = init_bigquery()
-    bt = chr(96)
-    q = f"""
-    SELECT ml_generate_text_result
-    FROM ML.GENERATE_TEXT(
-      MODEL {bt}{PROJECT_ID}.strava_data.gemini_remote_model{bt},
-      (SELECT @prompt_val AS prompt),
-      STRUCT(0.3 AS temperature, 450 AS max_output_tokens)
-    )
-    """
-    job_config = bigquery.QueryJobConfig(
-        query_parameters=[
-            bigquery.ScalarQueryParameter("prompt_val", "STRING", prompt)
-        ]
-    )
-    rows = list(client.query(q, job_config=job_config).result())
-    if rows:
-        result = rows[0].get("ml_generate_text_result", {})
-        candidates = result.get("candidates", [])
-        if candidates:
-            parts = candidates[0].get("content", {}).get("parts", [])
-            if parts:
-                return parts[0].get("text", "").strip()
+    try:
+        client = init_bigquery()
+        bt = chr(96)
+        q = f"""
+        SELECT ml_generate_text_result
+        FROM ML.GENERATE_TEXT(
+          MODEL {bt}{PROJECT_ID}.strava_data.gemini_remote_model{bt},
+          (SELECT @prompt_val AS prompt),
+          STRUCT(0.3 AS temperature, 450 AS max_output_tokens)
+        )
+        """
+        job_config = bigquery.QueryJobConfig(
+            query_parameters=[
+                bigquery.ScalarQueryParameter("prompt_val", "STRING", prompt)
+            ]
+        )
+        rows = list(client.query(q, job_config=job_config).result())
+        if rows:
+            result = rows[0].get("ml_generate_text_result", {})
+            candidates = result.get("candidates", [])
+            if candidates:
+                parts = candidates[0].get("content", {}).get("parts", [])
+                if parts:
+                    return parts[0].get("text", "").strip()
+    except Exception as e:
+        print(f"⚠️ BigQuery ML fallback failed: {e}")
     return "{}"
 
 # Global bot application instance
@@ -140,7 +143,6 @@ async def process_telegram_update(update_dict: dict):
             photo_file = await app.bot.get_file(photo.file_id)
             image_bytes = await photo_file.download_as_bytearray()
 
-            gemini = get_gemini_client()
             prompt = """
             You are an endurance sports OCR vision engine.
             Analyze this treadmill or cardio equipment console display photo.
@@ -156,18 +158,20 @@ async def process_telegram_update(update_dict: dict):
             If distance is in miles, multiply by 1.60934 to convert to km.
             Output ONLY valid JSON without markdown wrapping.
             """
-            response = gemini.models.generate_content(
-                model="gemini-2.0-flash",
-                contents=[
-                    types.Part.from_bytes(data=bytes(image_bytes), mime_type="image/jpeg"),
-                    prompt
-                ]
-            )
             try:
+                gemini = get_gemini_client()
+                response = gemini.models.generate_content(
+                    model="gemini-2.0-flash",
+                    contents=[
+                        types.Part.from_bytes(data=bytes(image_bytes), mime_type="image/jpeg"),
+                        prompt
+                    ]
+                )
                 cleaned = response.text.strip().replace("```json", "").replace("```", "").strip()
                 stats = json.loads(cleaned)
-            except Exception:
-                await app.bot.send_message(chat_id=chat_id, text="⚠️ Could not parse console digits clearly. Please check lighting.")
+            except Exception as e:
+                print(f"⚠️ Treadmill OCR failed: {e}")
+                await app.bot.send_message(chat_id=chat_id, text="⚠️ Could not process treadmill photo right now (Gemini Vision unavailable or unclear image).")
                 return
 
             bq_client = init_bigquery()
