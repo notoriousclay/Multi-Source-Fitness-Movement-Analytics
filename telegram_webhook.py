@@ -161,7 +161,7 @@ async def process_telegram_update(update_dict: dict):
             try:
                 gemini = get_gemini_client()
                 response = gemini.models.generate_content(
-                    model="gemini-2.0-flash",
+                    model="gemini-3.8-flash",
                     contents=[
                         types.Part.from_bytes(data=bytes(image_bytes), mime_type="image/jpeg"),
                         prompt
@@ -237,7 +237,7 @@ async def process_telegram_update(update_dict: dict):
                 try:
                     gemini = get_gemini_client()
                     response = gemini.models.generate_content(
-                        model="gemini-2.0-flash",
+                        model="gemini-3.8-flash",
                         contents=[
                             types.Part.from_bytes(data=bytes(audio_bytes), mime_type="audio/ogg"),
                             prompt
@@ -265,7 +265,7 @@ async def process_telegram_update(update_dict: dict):
                 """
                 try:
                     gemini = get_gemini_client()
-                    response = gemini.models.generate_content(model="gemini-2.0-flash", contents=prompt)
+                    response = gemini.models.generate_content(model="gemini-3.8-flash", contents=prompt)
                     raw_resp = response.text
                 except Exception:
                     raw_resp = generate_text_fallback(prompt)

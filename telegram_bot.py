@@ -108,7 +108,7 @@ async def handle_voice_and_text(update: Update, context: ContextTypes.DEFAULT_TY
         try:
             gemini = get_gemini_client()
             response = gemini.models.generate_content(
-                model="gemini-2.0-flash",
+                model="gemini-3.8-flash",
                 contents=[
                     types.Part.from_bytes(data=bytes(audio_bytes), mime_type="audio/ogg"),
                     prompt
@@ -146,7 +146,7 @@ async def handle_voice_and_text(update: Update, context: ContextTypes.DEFAULT_TY
         try:
             gemini = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
             response = gemini.models.generate_content(
-                model="gemini-2.0-flash",
+                model="gemini-3.8-flash",
                 contents=prompt
             )
             raw_resp = response.text
@@ -223,7 +223,7 @@ async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     Output ONLY valid JSON without markdown wrapping.
     """
     response = gemini.models.generate_content(
-        model="gemini-2.0-flash",
+        model="gemini-3.8-flash",
         contents=[
             types.Part.from_bytes(data=bytes(image_bytes), mime_type="image/jpeg"),
             prompt

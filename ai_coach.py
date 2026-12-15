@@ -61,7 +61,7 @@ def generate_text_with_gemini(prompt: str) -> str:
         try:
             gemini = get_gemini_client()
             res = gemini.models.generate_content(
-                model="gemini-2.0-flash",
+                model="gemini-3.8-flash",
                 contents=prompt
             )
             if res and res.text:
