@@ -1,5 +1,6 @@
 import os
 import io
+import re
 import json
 import uuid
 import asyncio
@@ -67,6 +68,71 @@ def generate_text_fallback(prompt: str) -> str:
         print(f"⚠️ BigQuery ML fallback failed: {e}")
     return "{}"
 
+
+SCHEMA_CONTEXT = """
+BigQuery dataset `{PROJECT_ID}.strava_dbt_marts` tables:
+1. fct_activities(strava_id, activity_date DATE, activity_name, activity_type, distance_km FLOAT, duration_min FLOAT, pace_formatted, pace_decimal_min FLOAT, elevation_gain_m FLOAT, avg_heart_rate FLOAT, cadence FLOAT, shoe_name, city, country, acwr_ratio FLOAT, acwr_risk_category)
+2. fct_personal_bests(sort_order INT, distance_label, distance_km FLOAT, best_time_formatted, best_pace_formatted, avg_heart_rate FLOAT, date_achieved DATE, activity_name, shoe_name)
+3. fct_daily_health_summary(summary_date DATE, reconciled_daily_steps INT, google_fit_steps INT, strava_steps INT, running_distance_km FLOAT, total_activities INT, acute_workload_7d_km FLOAT, chronic_workload_28d_km FLOAT, acwr_ratio FLOAT, acwr_risk_category)
+4. dim_shoes(shoe_name, total_activities INT, total_distance_km FLOAT, wear_pct FLOAT, retirement_status)
+5. fct_race_predictions(race_name, target_distance_km FLOAT, projected_time_formatted, projected_pace_formatted)
+6. fct_athlete_training_journal(strava_id, activity_date DATE, activity_name, distance_km FLOAT, pace_formatted, rpe INT, soreness_location, fatigue_level, athlete_notes, coach_followup_notes, debrief_status)
+"""
+
+FORBIDDEN_SQL_RE = re.compile(
+    r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE|MERGE|GRANT|REVOKE|CALL|EXECUTE)\b",
+    re.IGNORECASE,
+)
+
+
+def _generate_text(prompt: str) -> str:
+    try:
+        gemini = get_gemini_client()
+        resp = gemini.models.generate_content(model="gemini-3.8-flash", contents=prompt)
+        if resp and resp.text:
+            return resp.text.strip()
+    except Exception as e:
+        print(f"⚠️ Direct Gemini call failed in Q&A, using BQ fallback: {e}")
+    return generate_text_fallback(prompt)
+
+
+def answer_activity_question(question: str) -> str:
+    """Translates a natural-language question into safe BigQuery SQL, executes it, and summarizes the answer."""
+    schema_str = SCHEMA_CONTEXT.replace("{PROJECT_ID}", PROJECT_ID)
+    sql_prompt = f"""
+You are a BigQuery Standard SQL expert for runner Clay.
+{schema_str}
+Write ONE read-only BigQuery SELECT query (or WITH ... SELECT) to answer:
+"{question}"
+Rules:
+- Use fully qualified table names `{PROJECT_ID}.strava_dbt_marts.<table_name>`.
+- Always include LIMIT 20 if returning row-level data.
+- Output ONLY the raw SQL query, no markdown fences, no explanation.
+"""
+    raw_sql = _generate_text(sql_prompt)
+    sql = raw_sql.replace("```sql", "").replace("```", "").strip().rstrip(";")
+
+    if not re.match(r"^(SELECT|WITH)\b", sql, re.IGNORECASE) or FORBIDDEN_SQL_RE.search(sql):
+        return "⚠️ I couldn't safely translate that into a read-only query. Try asking more specifically (e.g. *'How many km did I run in November?'*)."
+
+    try:
+        bq_client = init_bigquery()
+        rows = [dict(r) for r in bq_client.query(sql).result()][:20]
+    except Exception as e:
+        print(f"⚠️ Q&A BigQuery execution error: {e} | SQL: {sql}")
+        return "⚠️ I had trouble querying your activity history for that question. Try rephrasing with specific metrics or dates."
+
+    if not rows:
+        return "📭 I checked your BigQuery history, but found no matching records for that question."
+
+    summary_prompt = f"""
+You are Clay's friendly AI running coach.
+Question: "{question}"
+BigQuery Result (JSON): {json.dumps(rows, default=str)[:3000]}
+Answer Clay's question clearly and concisely (under 120 words) using the exact numbers from the result. Use Markdown bolding for key stats.
+"""
+    return _generate_text(summary_prompt)
+
 # Global bot application instance
 bot_app = None
 
@@ -98,10 +164,24 @@ async def process_telegram_update(update_dict: dict):
                     "• *Commands:*\n"
                     "  /readiness - Check acute vs chronic workload & injury risk\n"
                     "  /race - View Riegel projected race times\n"
+                    "  /ask <question> - Ask anything about your activity history\n"
                     "• *Voice/Text:* Send notes after your run to log RPE and soreness.\n"
                     "• *Treadmill OCR:* Send a photo of any treadmill screen to ingest your run!"
                 )
                 await app.bot.send_message(chat_id=chat_id, text=msg, parse_mode="Markdown")
+                return
+
+            elif cmd == "/ask":
+                question = update.message.text[len("/ask"):].strip()
+                if not question:
+                    await app.bot.send_message(
+                        chat_id=chat_id,
+                        text="💬 Ask me anything about your history! Example:\n`/ask How many km did I run in November?`",
+                        parse_mode="Markdown"
+                    )
+                    return
+                answer = answer_activity_question(question)
+                await app.bot.send_message(chat_id=chat_id, text=answer, parse_mode="Markdown")
                 return
 
             elif cmd == "/readiness":
@@ -213,7 +293,19 @@ async def process_telegram_update(update_dict: dict):
             )
             return
 
-        # 3. Handle Voice & Text Notes (Athlete Feedback)
+        # 3. Handle Activity History Questions (Natural Language Q&A)
+        if update.message and update.message.text and not update.message.text.startswith("/"):
+            q_text = update.message.text.strip()
+            q_lower = q_text.lower()
+            is_question = q_text.endswith("?") or q_lower.startswith(
+                ("how ", "what ", "when ", "which ", "where ", "compare ", "show ", "tell me ")
+            )
+            if is_question:
+                answer = answer_activity_question(q_text)
+                await app.bot.send_message(chat_id=chat_id, text=answer, parse_mode="Markdown")
+                return
+
+        # 4. Handle Voice & Text Notes (Athlete Feedback)
         if update.message and (update.message.voice or update.message.text):
             input_type = "text"
             raw_text = update.message.text or ""
