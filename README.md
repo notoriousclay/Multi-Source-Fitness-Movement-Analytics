@@ -31,13 +31,15 @@ This project delivers an **end-to-end, enterprise-grade Data & AI Engineering Pl
    - **Riegel's Endurance Race Formula**: Computes dynamic target times and required splits for 5K, 10K, Half-Marathon, and Marathon based on rolling peak athletic performances.
    - **BigQuery ML `ARIMA_PLUS`**: Evaluates longitudinal volume trends, automated weekly seasonality, and anomaly detection.
    - **In-Warehouse Gemini LLM (`ML.GENERATE_TEXT`)**: Pre-computes microcycle, mesocycle, and macrocycle coaching narratives natively inside SQL.
-5. **Autonomous Telegram AI Coach (Human-in-the-Loop Webhook)**:
-   - Serverless Cloud Functions Gen 2 HTTP webhook receiving athlete voice notes, treadmill console photos, and text feedback in real-time.
-   - Multimodal Gemini 2.0 Flash extracts quantitative metrics from treadmill console images and transcribes voice debriefs into structured feedback (RPE 1–10, soreness locations).
+5. **Autonomous Telegram AI Coach (Human-in-the-Loop & Text-to-SQL Q&A)**:
+   - Serverless Cloud Functions Gen 2 HTTP webhook receiving athlete voice notes, treadmill console photos, text feedback, and natural-language activity questions in real-time.
+   - **Text-to-SQL Activity Q&A (`/ask` or `?` questions)**: Translates plain-English questions into read-only BigQuery `SELECT` queries against `strava_dbt_marts` and summarizes live results.
+   - Multimodal `gemini-3.8-flash` extracts quantitative metrics from treadmill console images and transcribes voice debriefs into structured feedback (RPE 1–10, soreness locations).
    - Dual-tier GenAI resilience: direct Google Gemini API failover to BigQuery ML's native `gemini_remote_model`.
-6. **Triple-Scheduled Serverless Orchestration**:
+6. **Triple-Scheduled Serverless Orchestration & Observability**:
    - Google Cloud Scheduler executes data ingestion every 8 hours (`0 */8 * * *`).
-   - GitHub Actions CI/CD automatically triggers `dbt build` 30 minutes later (`30 0,8,16 * * *`), keeping all analytical marts up to date with zero manual intervention.
+   - GitHub Actions CI/CD automatically triggers `dbt build` 30 minutes later (`30 0,8,16 * * *`), keeping all analytical marts up to date with zero infrastructure cost.
+   - **Pipeline Run Observability**: Automated execution audit logging (`strava_data.pipeline_run_logs` → `fct_pipeline_runs` & `dim_pipeline_health`) tracking every scheduled and webhook run.
 7. **Executive Business Intelligence**: Visualizes acute-to-chronic injury danger zones, training intensity distributions, footwear lifespan, all-time personal bests, and the interactive **Athlete Training Journal** in Google Looker Studio.
 
 ---
@@ -150,9 +152,10 @@ flowchart TD
 - **Biomechanical Modeling**: Continuous calculation of Acute:Chronic Workload Ratios (ACWR), footwear wear curves, and daily step cross-reconciliation.
 - **All-Time Personal Bests (`fct_personal_bests`)**: Automated benchmark detection across 13 distances from `100m` to `21km Half Marathon` (future-proofed to `42km Marathon`).
 
-### 2. Autonomous Telegram AI Coach & Inbound Webhook
-- **Serverless Cloud Function Gen 2** (`strava-ai-coach-webhook`) handling real-time athlete voice notes, text reflections, and treadmill photos.
-- **Multimodal OCR**: Gemini 2.0 Flash extracts distance, pace, and duration directly from indoor treadmill screen photos and generates synthetic workouts.
+### 2. Autonomous Telegram AI Coach & Text-to-SQL Q&A
+- **Serverless Cloud Function Gen 2** (`strava-ai-coach-webhook`) handling real-time athlete voice notes, text reflections, treadmill photos, and natural-language questions.
+- **Text-to-SQL Activity Q&A (`/ask` & `?` detection)**: Converts plain-English questions into read-only BigQuery `SELECT` queries against `strava_dbt_marts` (`LIMIT 20`) and replies with exact, data-backed answers.
+- **Multimodal OCR**: `gemini-3.8-flash` extracts distance, pace, and duration directly from indoor treadmill screen photos and generates synthetic workouts.
 - **Dual-Tier GenAI Resilience**: Direct Google Gemini API with automatic runtime failover to native BigQuery ML `gemini_remote_model`.
 
 ### 3. Serverless Cloud Economics
